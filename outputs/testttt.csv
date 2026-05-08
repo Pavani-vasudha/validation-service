@@ -1,0 +1,7 @@
+{
+  "status": "success",
+  "quality_score": 80,
+  "warnings": [
+    "Name too short"
+  ]
+}
