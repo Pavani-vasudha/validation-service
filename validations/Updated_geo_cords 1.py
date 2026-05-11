@@ -99,20 +99,23 @@ def scan_images_with_exiftool(root_dir):
 # folder_path = Path(__file__).resolve().parent / "C:\Users\harshtam\Box\Project Pandryn\Client_Other_Categories\Client_Delivery_Other\latest_locale_folder\AR"
 # df, total_images, gps_found, missing_count = scan_images_with_exiftool(folder_path)
 
-folder_path = Path(__file__).resolve().parent.parent / "sample_images"
+# folder_path = Path(
+#     r"C:\Users\harshtam\Box\Project Pandryn\Client_Other_Categories\Harsh_Collated_Data_Part_2\ZH_TW"
+# )
+
+folder_path = Path(
+    r"SOURCE_FILE_PATH"
+)
 
 df, total_images, gps_found, missing_count = scan_images_with_exiftool(folder_path)
 
 # Save CSV (blank cells for missing GPS)
-output_csv = Path(__file__).resolve().parent.parent / "outputs" / "geo_coords.csv"
-df.to_csv(output_csv, index=False)
-# df.to_csv("ZH_TW_Part_2_Geo_Cords.csv", index=False)
+df.to_csv("ZH_TW_Part_2_Geo_Cords.csv", index=False)
 
 # Summary
 print("\n=== Processing Summary ===")
 print(f"Total images scanned : {total_images}")
 print(f"Images with GPS data : {gps_found}")
 print(f"Images without GPS   : {missing_count}")
-# print(f"CSV saved to         : ZH_TW_Part_2_Geo_Cords.csv")
-print(f"CSV saved to         : {output_csv}")
+print(f"CSV saved to         : ZH_TW_Part_2_Geo_Cords.csv")
 

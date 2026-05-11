@@ -2,6 +2,7 @@ from flask import Flask, render_template, request, jsonify
 import inspect
 import os
 import importlib.util
+from pathlib import Path
 
 app = Flask(__name__)
 
@@ -17,9 +18,20 @@ def index():
         if f.endswith(".py")
     ]
 
+    # outputs = [
+    #     f for f in os.listdir(OUTPUT_FOLDER)
+    #     if f.endswith(".json")
+    # ]
+    ALLOWED_INPUT_EXTENSIONS = (
+        ".json",
+        ".jpg",
+        ".jpeg",
+        ".png",
+    )
     outputs = [
-        f for f in os.listdir(OUTPUT_FOLDER)
-        if f.endswith(".json")
+        os.path.abspath(os.path.join(OUTPUT_FOLDER, f))
+        for f in os.listdir(OUTPUT_FOLDER)
+        # if f.lower().endswith(ALLOWED_INPUT_EXTENSIONS)
     ]
 
     return render_template(
@@ -33,61 +45,31 @@ def index():
 def run_validation():
 
     script_name = request.form.get("script")
-    output_name = request.form.get("output")
+    source_path = request.form.get("output")
     output_path = request.form.get("output_path", "").strip()
 
     script_path = os.path.abspath(os.path.join(VALIDATION_FOLDER, script_name))
-    input_path = os.path.abspath(os.path.join(OUTPUT_FOLDER, output_name))
-
-    if output_path:
-        if not os.path.isabs(output_path):
-            output_path = os.path.abspath(
-                os.path.join(OUTPUT_FOLDER, output_path)
-            )
-        else:
-            output_path = os.path.abspath(output_path)
-    else:
-        output_path = input_path
-
-    outputs_dir = os.path.abspath(OUTPUT_FOLDER)
-    if not (output_path == outputs_dir or output_path.startswith(outputs_dir + os.sep)):
-        raise ValueError("Output path must be inside the outputs folder")
-
-    if output_path and not os.path.exists(output_path):
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-        with open(output_path, 'w') as f:
-            pass
+    # input_path = os.path.abspath(os.path.join(OUTPUT_FOLDER, output_name))
+    source_path = os.path.abspath(source_path)
 
     try:
+        # Read original script
+        with open(script_path, "r", encoding="utf-8") as file:
+            script_content = file.read()
 
-        # Dynamic Import
-        spec = importlib.util.spec_from_file_location(
-            "validator",
-            script_path
+        # Replace dynamic placeholder
+        updated_script = script_content.replace(
+            r"SOURCE_FILE_PATH",
+            source_path.replace("\\", "\\\\")
         )
 
-        validator = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(validator)
-
-        # Execute validation with flexible signature support
-        validate_fn = validator.validate
-        signature = inspect.signature(validate_fn)
-        params = list(signature.parameters.keys())
-
-        if len(params) == 2:
-            result = validate_fn(input_path, output_path)
-        elif len(params) == 1:
-            param_name = params[0].lower()
-            if "output" in param_name:
-                result = validate_fn(output_path)
-            else:
-                result = validate_fn(input_path)
-        else:
-            raise ValueError("Unsupported validate() function signature")
+        exec_globals = {}
+        exec(updated_script, exec_globals)
 
         return jsonify({
             "success": True,
-            "result": result
+            "message": "Validation script executed successfully",
+            "source_path": source_path
         })
 
     except Exception as e:

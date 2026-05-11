@@ -39,28 +39,29 @@
 
             <div class="form-group">
 
-                <label>Select Input JSON</label>
+                <label>Select Input</label>
 
                 <select class="form-control" id="output">
 
                     {% for output in outputs %}
                     <option value="{{ output }}">
-                        {{ output }}
+                        {{ output.split('\\')[-1] }}   
                     </option>
                     {% endfor %}
+                    <option value="C:\validation_service\sample_images">sample_images</option>
 
                 </select>
 
             </div>
 
-            <div class="form-group">
+            <!-- <div class="form-group">
                 <label>Target output file</label>
                 <input type="text" class="form-control" id="output_path"
                        placeholder="geo_coords.csv" />
                 <small class="form-text text-muted">
                     Enter a relative filename or path. Relative paths are saved under the outputs folder.
                 </small>
-            </div>
+            </div> -->
 
             <button class="btn btn-primary" id="runBtn">
                 Run Validation
