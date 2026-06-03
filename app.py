@@ -3,6 +3,8 @@ import inspect
 import os
 import importlib.util
 from pathlib import Path
+import io
+import sys
 
 app = Flask(__name__)
 
@@ -63,20 +65,32 @@ def run_validation():
             source_path.replace("\\", "\\\\")
         )
 
-        exec_globals = {}
-        exec(updated_script, exec_globals)
+        # Capture stdout
+        captured_output = io.StringIO()
+        old_stdout = sys.stdout
+        sys.stdout = captured_output
+
+        try:
+            exec_globals = {}
+            exec(updated_script, exec_globals)
+        finally:
+            sys.stdout = old_stdout
+
+        output = captured_output.getvalue()
 
         return jsonify({
             "success": True,
             "message": "Validation script executed successfully",
-            "source_path": source_path
+            "source_path": source_path,
+            "output": output
         })
 
     except Exception as e:
-
+        sys.stdout = old_stdout
         return jsonify({
             "success": False,
-            "error": str(e)
+            "error": str(e),
+            "output": ""
         })
 
 

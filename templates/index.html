@@ -48,7 +48,7 @@
                         {{ output.split('\\')[-1] }}   
                     </option>
                     {% endfor %}
-                    <option value="C:\validation_service\sample_images">sample_images</option>
+                    <option value="D:\relai\validation-service\sample_images">sample_images</option>
 
                 </select>
 
@@ -98,16 +98,26 @@ $("#runBtn").click(function() {
         data: formData,
 
         success: function(response) {
-
-            $("#result").html(
-                JSON.stringify(response, null, 4)
-            );
+            let resultHtml = "";
+            
+            if (response.success) {
+                resultHtml += "<div class='alert alert-success'><strong>✓ Success</strong></div>";
+                resultHtml += "<div class='alert alert-info'><strong>Source Path:</strong> " + response.source_path + "</div>";
+            } else {
+                resultHtml += "<div class='alert alert-danger'><strong>✗ Error:</strong> " + response.error + "</div>";
+            }
+            
+            if (response.output) {
+                resultHtml += "<div class='card'><div class='card-header'>Script Output</div><div class='card-body'><pre style='max-height: 500px; overflow-y: auto;'>" + response.output + "</pre></div></div>";
+            }
+            
+            $("#result").html(resultHtml);
         },
 
         error: function(err) {
 
             $("#result").html(
-                "Error occurred"
+                "<div class='alert alert-danger'><strong>✗ Error:</strong> Failed to execute script</div>"
             );
         }
     });
