@@ -5,11 +5,49 @@ import importlib.util
 from pathlib import Path
 import io
 import sys
+from datetime import datetime
+from flask_sqlalchemy import SQLAlchemy
 
 app = Flask(__name__)
 
+# Database configuration
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///validation_runs.db'
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
+db = SQLAlchemy(app)
+
 VALIDATION_FOLDER = "validations"
 OUTPUT_FOLDER = "outputs"
+
+
+# Database Model
+class ValidationRun(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    script = db.Column(db.String(255), nullable=False)
+    output = db.Column(db.String(1000), nullable=False)
+    validation_output = db.Column(db.Text, nullable=True)
+    success = db.Column(db.Boolean, default=True)
+    error_message = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<ValidationRun {self.id}>'
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'script': self.script,
+            'output': self.output,
+            'validation_output': self.validation_output,
+            'success': self.success,
+            'error_message': self.error_message,
+            'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S')
+        }
+
+
+# Initialize database
+with app.app_context():
+    db.create_all()
 
 
 @app.route("/")
@@ -41,6 +79,12 @@ def index():
         scripts=scripts,
         outputs=outputs
     )
+
+
+@app.route("/history")
+def history():
+    """View validation history page"""
+    return render_template("history.html")
 
 
 @app.route("/run-validation", methods=["POST"])
@@ -76,27 +120,75 @@ def run_validation():
         finally:
             sys.stdout = old_stdout
 
-        output = captured_output.getvalue()
+        output_text = captured_output.getvalue()
+
+        # Save to database
+        validation_run = ValidationRun(
+            script=script_name,
+            output=source_path,
+            validation_output=output_text,
+            success=True,
+            error_message=None
+        )
+        db.session.add(validation_run)
+        db.session.commit()
 
         return jsonify({
             "success": True,
             "message": "Validation script executed successfully",
             "source_path": source_path,
-            "output": output
+            "output": output_text,
+            "run_id": validation_run.id
         })
 
     except Exception as e:
         sys.stdout = old_stdout
+        
+        # Save error to database
+        validation_run = ValidationRun(
+            script=script_name,
+            output=source_path,
+            validation_output="",
+            success=False,
+            error_message=str(e)
+        )
+        db.session.add(validation_run)
+        db.session.commit()
+        
         return jsonify({
             "success": False,
             "error": str(e),
-            "output": ""
+            "output": "",
+            "run_id": validation_run.id
         })
 
 
 @app.route('/favicon.ico')
 def favicon():
     return '', 204
+
+
+@app.route('/validation-history', methods=['GET'])
+def validation_history():
+    """Get all validation runs from database"""
+    page = request.args.get('page', 1, type=int)
+    per_page = 20
+    
+    runs = ValidationRun.query.order_by(ValidationRun.created_at.desc()).paginate(page=page, per_page=per_page)
+    
+    return jsonify({
+        'total': runs.total,
+        'pages': runs.pages,
+        'current_page': page,
+        'runs': [run.to_dict() for run in runs.items]
+    })
+
+
+@app.route('/validation-run/<int:run_id>', methods=['GET'])
+def validation_run_detail(run_id):
+    """Get a specific validation run"""
+    run = ValidationRun.query.get_or_404(run_id)
+    return jsonify(run.to_dict())
 
 
 if __name__ == "__main__":
