@@ -18,7 +18,10 @@
         <div class="card-header">
             <div class="d-flex justify-content-between align-items-center">
                 <h4 style="margin: 0;">JSON Validation Service</h4>
-                <a href="/history" class="btn btn-info btn-sm">View History</a>
+                <div>
+                    <a href="/api-docs" class="btn btn-info btn-sm" target="_blank">📖 API Docs</a>
+                    <a href="/history" class="btn btn-info btn-sm">View History</a>
+                </div>
             </div>
         </div>
 
@@ -29,7 +32,7 @@
                 <label>Select Validation Script</label>
 
                 <select class="form-control" id="script">
-
+                    <option value="" disabled selected>Select a script</option>
                     {% for script in scripts %}
                     <option value="{{ script }}">
                         {{ script }}
@@ -45,7 +48,7 @@
                 <label>Select Input</label>
 
                 <select class="form-control" id="output">
-
+                    <option value="" disabled selected>Select input file or directory</option>
                     {% for output in outputs %}
                     <option value="{{ output }}">
                         {{ output.split('\\')[-1] }}   
@@ -87,8 +90,8 @@
 $("#runBtn").click(function() {
 
     let formData = {
-        script: $("#script").val(),
-        output: $("#output").val(),
+        script_path: $("#script").val(),
+        source_file_path: $("#output").val(),
         output_path: $("#output_path").val()
     };
 
@@ -96,41 +99,66 @@ $("#runBtn").click(function() {
 
     $.ajax({
 
-        url: "/run-validation",
+        url: "/api/validate",
         type: "POST",
-        data: formData,
+        contentType: "application/json",
+        data: JSON.stringify(formData),
 
         success: function(response) {
             let resultHtml = "";
             
-            if (response.success) {
+            // Handle new API response format
+            if (response.status === 'success') {
                 let filesBadge = "";
-                if (response.output_files && response.output_files.length > 0) {
-                    filesBadge = " <span class='badge badge-success'>📄 " + response.output_files.length + " file(s) generated</span>";
+                if (response.data.files_count > 0) {
+                    filesBadge = " <span class='badge badge-success'>📄 " + response.data.files_count + " file(s) generated</span>";
                 }
                 resultHtml += "<div class='alert alert-success'><strong>✓ Success</strong> (Run ID: " + response.run_id + ")" + filesBadge + "</div>";
                 resultHtml += "<div class='alert alert-info'>";
-                resultHtml += "<strong>Source Path:</strong> " + response.source_path + "<br/>";
-                resultHtml += "<strong>Output Directory:</strong> " + response.output_dir + "</div>";
-            } else {
+                resultHtml += "<strong>Source Path:</strong> " + response.data.source_path + "<br/>";
+                resultHtml += "<strong>Output Directory:</strong> " + response.data.output_dir + "</div>";
+            } else if (response.status === 'error') {
                 resultHtml += "<div class='alert alert-danger'><strong>✗ Error:</strong> " + response.error + " (Run ID: " + response.run_id + ")</div>";
                 if (response.details) {
                     resultHtml += "<div class='alert alert-warning'><pre style='max-height: 200px; overflow-y: auto;'>" + response.details + "</pre></div>";
                 }
             }
             
-            if (response.output) {
-                resultHtml += "<div class='card'><div class='card-header'>Script Output</div><div class='card-body'><pre style='max-height: 500px; overflow-y: auto;'>" + response.output + "</pre></div></div>";
+            // For backward compatibility, handle old format too
+            if (response.success !== undefined) {
+                resultHtml = "";
+                if (response.success) {
+                    let filesBadge = "";
+                    if (response.output_files && response.output_files.length > 0) {
+                        filesBadge = " <span class='badge badge-success'>📄 " + response.output_files.length + " file(s) generated</span>";
+                    }
+                    resultHtml += "<div class='alert alert-success'><strong>✓ Success</strong> (Run ID: " + response.run_id + ")" + filesBadge + "</div>";
+                    resultHtml += "<div class='alert alert-info'>";
+                    resultHtml += "<strong>Source Path:</strong> " + response.source_path + "<br/>";
+                    resultHtml += "<strong>Output Directory:</strong> " + response.output_dir + "</div>";
+                } else {
+                    resultHtml += "<div class='alert alert-danger'><strong>✗ Error:</strong> " + response.error + " (Run ID: " + response.run_id + ")</div>";
+                    if (response.details) {
+                        resultHtml += "<div class='alert alert-warning'><pre style='max-height: 200px; overflow-y: auto;'>" + response.details + "</pre></div>";
+                    }
+                }
             }
             
-            if (response.output_files && response.output_files.length > 0) {
-                resultHtml += "<div class='card mt-3'><div class='card-header'><strong>📄 Generated Files (" + response.output_files.length + ")</strong></div><div class='card-body'>";
+            let outputText = response.data ? response.data.validation_output : response.output;
+            let outputFiles = response.data ? response.data.output_files : response.output_files;
+            
+            if (outputText) {
+                resultHtml += "<div class='card'><div class='card-header'>Script Output</div><div class='card-body'><pre style='max-height: 500px; overflow-y: auto;'>" + outputText + "</pre></div></div>";
+            }
+            
+            if (outputFiles && outputFiles.length > 0) {
+                resultHtml += "<div class='card mt-3'><div class='card-header'><strong>📄 Generated Files (" + outputFiles.length + ")</strong></div><div class='card-body'>";
                 resultHtml += "<ul class='list-group'>";
-                response.output_files.forEach(file => {
+                outputFiles.forEach(file => {
                     resultHtml += "<li class='list-group-item'><strong>✓ " + file.filename + "</strong><br/><small class='text-muted'>" + file.path + "</small></li>";
                 });
                 resultHtml += "</ul></div></div>";
-            } else if (response.success) {
+            } else if ((response.status === 'success' && response.data) || response.success) {
                 resultHtml += "<div class='alert alert-info mt-3'>ℹ️ No output files were generated.</div>";
             }
             

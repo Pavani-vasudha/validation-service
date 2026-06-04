@@ -39,8 +39,8 @@ class ValidationRun(db.Model):
     def to_dict(self):
         return {
             'id': self.id,
-            'script': self.script,
-            'output': self.output,
+            'script_path': self.script,
+            'source_file_path': self.output,
             'validation_output': self.validation_output,
             'success': self.success,
             'error_message': self.error_message,
@@ -110,12 +110,52 @@ def history():
     return render_template("history.html")
 
 
-@app.route("/run-validation", methods=["POST"])
-def run_validation():
+@app.route("/api-docs")
+def api_docs():
+    """API Documentation page"""
+    return render_template("api_docs.html")
 
-    script_name = request.form.get("script")
-    source_path = request.form.get("output")
-    output_path = request.form.get("output_path", "").strip()
+
+# ============ API ENDPOINTS ============
+
+@app.route("/api/validate", methods=["POST"])
+def api_validate():
+    """
+    API endpoint to run validation script
+    
+    Request body (JSON or form-data):
+    - script_path (required): Name of the validation script
+    - source_file_path (required): Path to input file
+    - output_path (optional): Directory/filename where output files should be saved
+    
+    Returns:
+    {
+        "status": "success" or "error",
+        "run_id": <id>,
+        "message": <message>,
+        "data": {
+            "source_path": <path>,
+            "output_dir": <directory>,
+            "validation_output": <script output>,
+            "output_files": [
+                {
+                    "filename": <name>,
+                    "path": <full path>
+                }
+            ]
+        },
+        "error": <error message if status is error>
+    }
+    """
+    # Support both JSON and form-data
+    if request.is_json:
+        script_name = request.json.get("script_path")
+        source_path = request.json.get("source_file_path")
+        output_path = request.json.get("output_path", "").strip()
+    else:
+        script_name = request.form.get("script_path")
+        source_path = request.form.get("source_file_path")
+        output_path = request.form.get("output_path", "").strip()
 
     script_path = os.path.abspath(os.path.join(VALIDATION_FOLDER, script_name))
     source_path = os.path.abspath(source_path)
@@ -123,18 +163,13 @@ def run_validation():
     # Create output directory if specified and doesn't exist
     final_output_dir = OUTPUT_FOLDER
     if output_path:
-        # If it's a relative path, make it relative to OUTPUT_FOLDER
         if not os.path.isabs(output_path):
-            # Check if it's a filename (no path separators) or a directory path
             if os.path.sep in output_path or '/' in output_path:
-                # It's a path, create the directory
                 final_output_dir = os.path.join(OUTPUT_FOLDER, output_path)
                 os.makedirs(final_output_dir, exist_ok=True)
             else:
-                # It's just a filename, use outputs folder
                 final_output_dir = OUTPUT_FOLDER
         else:
-            # Absolute path
             final_output_dir = output_path
             os.makedirs(final_output_dir, exist_ok=True)
 
@@ -153,33 +188,27 @@ def run_validation():
                         pass
             return all_files
 
-        # Track files before execution
         initial_files_root = get_all_files(".")
         initial_files_output = get_all_files(OUTPUT_FOLDER) if os.path.exists(OUTPUT_FOLDER) else {}
 
-        # Read original script
+        # Read and prepare script
         with open(script_path, "r", encoding="utf-8") as file:
             script_content = file.read()
 
-        # Replace dynamic placeholders
         updated_script = script_content.replace(
             r"SOURCE_FILE_PATH",
             source_path.replace("\\", "\\\\")
         )
         
-        # Pass output directory and filename to script
         updated_script = updated_script.replace(
             r"OUTPUT_DIR_PATH",
             final_output_dir.replace("\\", "\\\\")
         )
         
-        # Extract filename from output_path if provided
         output_filename = ""
         if output_path and (os.path.sep in output_path or '/' in output_path):
-            # It's a path with filename
             output_filename = os.path.basename(output_path)
         elif output_path and not (os.path.sep in output_path or '/' in output_path):
-            # It's just a filename
             output_filename = output_path
         
         if output_filename:
@@ -188,7 +217,7 @@ def run_validation():
                 output_filename
             )
 
-        # Capture stdout
+        # Execute script with output capture
         captured_output = io.StringIO()
         old_stdout = sys.stdout
         sys.stdout = captured_output
@@ -205,21 +234,21 @@ def run_validation():
         final_files_root = get_all_files(".")
         final_files_output = get_all_files(OUTPUT_FOLDER) if os.path.exists(OUTPUT_FOLDER) else {}
         
-        # Find new files in current directory
+        # Detect files that were created OR modified during execution.
+        # Membership-only checks miss re-runs where the report file already
+        # exists in the working directory, so compare mtimes too.
         new_files_root = {}
         for file_path, mtime in final_files_root.items():
-            if file_path not in initial_files_root:
+            if file_path not in initial_files_root or initial_files_root[file_path] != mtime:
                 new_files_root[file_path] = mtime
-        
-        # Find new files in output directory
+
         new_files_output = {}
         for file_path, mtime in final_files_output.items():
-            if file_path not in initial_files_output:
+            if file_path not in initial_files_output or initial_files_output[file_path] != mtime:
                 new_files_output[file_path] = mtime
         
         output_files_list = []
         
-        # Copy files from root to output directory
         for new_file in new_files_root:
             src_path = os.path.abspath(new_file)
             if os.path.isfile(src_path):
@@ -234,9 +263,8 @@ def run_validation():
                         'source': 'root'
                     })
                 except Exception as e:
-                    print(f"Failed to copy {src_path}: {e}", file=sys.stderr)
+                    pass
         
-        # Track files already in output directory
         for new_file in new_files_output:
             file_path = os.path.join(OUTPUT_FOLDER, new_file)
             if os.path.isfile(file_path):
@@ -255,9 +283,8 @@ def run_validation():
             error_message=None
         )
         db.session.add(validation_run)
-        db.session.flush()  # Flush to get the ID
+        db.session.flush()
 
-        # Save output files to database
         for file_info in output_files_list:
             output_file = OutputFile(
                 validation_run_id=validation_run.id,
@@ -269,19 +296,21 @@ def run_validation():
         db.session.commit()
 
         return jsonify({
-            "success": True,
-            "message": "Validation script executed successfully",
-            "source_path": source_path,
-            "output": output_text,
-            "output_files": output_files_list,
+            "status": "success",
             "run_id": validation_run.id,
-            "output_dir": final_output_dir
-        })
+            "message": "Validation executed successfully",
+            "data": {
+                "source_path": source_path,
+                "output_dir": final_output_dir,
+                "validation_output": output_text,
+                "output_files": output_files_list,
+                "files_count": len(output_files_list)
+            }
+        }), 200
 
     except Exception as e:
         sys.stdout = old_stdout
         
-        # Save error to database
         validation_run = ValidationRun(
             script=script_name,
             output=source_path,
@@ -294,12 +323,141 @@ def run_validation():
         
         import traceback
         return jsonify({
-            "success": False,
+            "status": "error",
+            "run_id": validation_run.id,
+            "message": "Validation failed",
             "error": str(e),
-            "details": traceback.format_exc(),
+            "details": traceback.format_exc()
+        }), 400
+
+
+@app.route("/api/validations", methods=["GET"])
+def api_validations():
+    """
+    Get validation history with pagination
+    
+    Query parameters:
+    - page (optional, default=1): Page number
+    - per_page (optional, default=20): Items per page
+    
+    Returns:
+    {
+        "status": "success",
+        "data": {
+            "total": <total count>,
+            "pages": <total pages>,
+            "current_page": <current page>,
+            "per_page": <items per page>,
+            "validations": [
+                {
+                    "id": <id>,
+                    "script": <script name>,
+                    "output": <input path>,
+                    "success": <bool>,
+                    "files_count": <count>,
+                    "created_at": <timestamp>,
+                    "output_files": [...]
+                }
+            ]
+        }
+    }
+    """
+    page = request.args.get('page', 1, type=int)
+    per_page = request.args.get('per_page', 20, type=int)
+    
+    runs = ValidationRun.query.order_by(ValidationRun.created_at.desc()).paginate(page=page, per_page=per_page)
+    
+    return jsonify({
+        'status': 'success',
+        'data': {
+            'total': runs.total,
+            'pages': runs.pages,
+            'current_page': page,
+            'per_page': per_page,
+            'validations': [run.to_dict() for run in runs.items]
+        }
+    }), 200
+
+
+@app.route("/api/validations/<int:run_id>", methods=["GET"])
+def api_validation_detail(run_id):
+    """
+    Get specific validation run details
+    
+    Returns:
+    {
+        "status": "success",
+        "data": {
+            "id": <id>,
+            "script": <script name>,
+            "output": <input path>,
+            "success": <bool>,
+            "validation_output": <output>,
+            "error_message": <error if any>,
+            "files_count": <count>,
+            "created_at": <timestamp>,
+            "output_files": [
+                {
+                    "filename": <name>,
+                    "path": <full path>,
+                    "created_at": <timestamp>
+                }
+            ]
+        }
+    }
+    """
+    run = ValidationRun.query.get_or_404(run_id)
+    return jsonify({
+        'status': 'success',
+        'data': run.to_dict()
+    }), 200
+
+
+# ============ LEGACY ENDPOINTS (for form compatibility) ============
+
+@app.route("/run-validation", methods=["POST"])
+def run_validation():
+    """
+    Legacy endpoint for form submission
+    Wrapper around /api/validate that converts response format
+    """
+    # Create a JSON request and call the new API
+    api_request = {
+        "script_path": request.form.get("script_path"),
+        "source_file_path": request.form.get("source_file_path"),
+        "output_path": request.form.get("output_path", "").strip()
+    }
+    
+    # Call the new API with JSON request
+    with app.test_request_context(
+        '/api/validate',
+        method='POST',
+        json=api_request,
+        content_type='application/json'
+    ):
+        api_response, status_code = api_validate()
+    
+    # Extract data from API response and convert to legacy format for form compatibility
+    response_data = api_response.get_json()
+    
+    if response_data.get('status') == 'success':
+        return jsonify({
+            "success": True,
+            "message": response_data.get('message'),
+            "source_path": response_data['data'].get('source_path'),
+            "output": response_data['data'].get('validation_output'),
+            "output_files": response_data['data'].get('output_files'),
+            "run_id": response_data.get('run_id'),
+            "output_dir": response_data['data'].get('output_dir')
+        })
+    else:
+        return jsonify({
+            "success": False,
+            "error": response_data.get('error'),
+            "details": response_data.get('details'),
             "output": "",
             "output_files": [],
-            "run_id": validation_run.id
+            "run_id": response_data.get('run_id')
         })
 
 

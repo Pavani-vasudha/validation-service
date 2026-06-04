@@ -50,7 +50,10 @@
         <div class="card-header">
             <div class="d-flex justify-content-between align-items-center">
                 <h4>Validation History</h4>
-                <a href="/" class="btn btn-secondary btn-sm">Back to Validator</a>
+                <div>
+                    <a href="/api-docs" class="btn btn-info btn-sm" target="_blank">📖 API Docs</a>
+                    <a href="/" class="btn btn-secondary btn-sm">Back to Validator</a>
+                </div>
             </div>
         </div>
         <div class="card-body">
@@ -122,14 +125,14 @@
 
     function loadHistory(page = 1) {
         $.ajax({
-            url: "/validation-history?page=" + page,
+            url: "/api/validations?page=" + page + "&per_page=20",
             type: "GET",
             success: function(response) {
                 $("#loading").hide();
                 $("#historyTable").show();
                 
                 let rows = "";
-                response.runs.forEach(run => {
+                response.data.validations.forEach(run => {
                     let statusClass = run.success ? "status-success" : "status-error";
                     let statusText = run.success ? "✓ Success" : "✗ Error";
                     let output = run.validation_output || run.error_message || "No output";
@@ -158,8 +161,8 @@
                 
                 // Pagination
                 let paginationHtml = "";
-                if (response.pages > 1) {
-                    for (let i = 1; i <= response.pages; i++) {
+                if (response.data.pages > 1) {
+                    for (let i = 1; i <= response.data.pages; i++) {
                         let activeClass = i === currentPage ? "active" : "";
                         paginationHtml += `<li class="page-item ${activeClass}"><a class="page-link" href="javascript:loadHistory(${i})">${i}</a></li>`;
                     }
@@ -175,9 +178,10 @@
 
     function showDetail(runId) {
         $.ajax({
-            url: "/validation-run/" + runId,
+            url: "/api/validations/" + runId,
             type: "GET",
-            success: function(run) {
+            success: function(response) {
+                let run = response.data;
                 $("#detailScript").text(run.script);
                 $("#detailInput").text(run.output);
                 $("#detailStatus").html(run.success ? 
