@@ -146,10 +146,11 @@
                         filesHtml = `<span class="badge badge-secondary">—</span>`;
                     }
                     
+                    let sourceFile = run.source_file_path || "";
                     rows += `<tr onclick="showDetail(${run.id})" style="cursor: pointer;">
                         <td>${run.id}</td>
-                        <td>${run.script}</td>
-                        <td title="${run.output}">${run.output.split('\\').pop()}</td>
+                        <td>${run.script_path}</td>
+                        <td title="${sourceFile}">${sourceFile.split(/[\\/]/).pop()}</td>
                         <td><span class="status-badge ${statusClass}">${statusText}</span></td>
                         <td>${filesHtml}</td>
                         <td class="output-cell" title="${output}">${shortOutput}</td>
@@ -182,8 +183,8 @@
             type: "GET",
             success: function(response) {
                 let run = response.data;
-                $("#detailScript").text(run.script);
-                $("#detailInput").text(run.output);
+                $("#detailScript").text(run.script_path);
+                $("#detailInput").text(run.source_file_path);
                 $("#detailStatus").html(run.success ? 
                     "<span class='status-badge status-success'>✓ Success</span>" : 
                     "<span class='status-badge status-error'>✗ Error</span>"
