@@ -7,6 +7,8 @@ import io
 import sys
 from datetime import datetime
 from flask_sqlalchemy import SQLAlchemy
+import shutil
+import glob
 
 app = Flask(__name__)
 
@@ -20,7 +22,7 @@ VALIDATION_FOLDER = "validations"
 OUTPUT_FOLDER = "outputs"
 
 
-# Database Model
+# Database Models
 class ValidationRun(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     script = db.Column(db.String(255), nullable=False)
@@ -29,6 +31,7 @@ class ValidationRun(db.Model):
     success = db.Column(db.Boolean, default=True)
     error_message = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    output_files = db.relationship('OutputFile', backref='validation_run', lazy=True, cascade='all, delete-orphan')
 
     def __repr__(self):
         return f'<ValidationRun {self.id}>'
@@ -41,6 +44,26 @@ class ValidationRun(db.Model):
             'validation_output': self.validation_output,
             'success': self.success,
             'error_message': self.error_message,
+            'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+            'output_files': [f.to_dict() for f in self.output_files],
+            'files_count': len(self.output_files)
+        }
+
+
+class OutputFile(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    validation_run_id = db.Column(db.Integer, db.ForeignKey('validation_run.id'), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
+    file_path = db.Column(db.String(1000), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<OutputFile {self.filename}>'
+
+    def to_dict(self):
+        return {
+            'filename': self.filename,
+            'path': self.file_path,
             'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S')
         }
 
@@ -95,19 +118,75 @@ def run_validation():
     output_path = request.form.get("output_path", "").strip()
 
     script_path = os.path.abspath(os.path.join(VALIDATION_FOLDER, script_name))
-    # input_path = os.path.abspath(os.path.join(OUTPUT_FOLDER, output_name))
     source_path = os.path.abspath(source_path)
 
+    # Create output directory if specified and doesn't exist
+    final_output_dir = OUTPUT_FOLDER
+    if output_path:
+        # If it's a relative path, make it relative to OUTPUT_FOLDER
+        if not os.path.isabs(output_path):
+            # Check if it's a filename (no path separators) or a directory path
+            if os.path.sep in output_path or '/' in output_path:
+                # It's a path, create the directory
+                final_output_dir = os.path.join(OUTPUT_FOLDER, output_path)
+                os.makedirs(final_output_dir, exist_ok=True)
+            else:
+                # It's just a filename, use outputs folder
+                final_output_dir = OUTPUT_FOLDER
+        else:
+            # Absolute path
+            final_output_dir = output_path
+            os.makedirs(final_output_dir, exist_ok=True)
+
     try:
+        # Get all files before execution (recursively)
+        def get_all_files(directory):
+            """Get all files in directory tree"""
+            all_files = {}
+            for root, dirs, files in os.walk(directory):
+                for file in files:
+                    file_path = os.path.join(root, file)
+                    rel_path = os.path.relpath(file_path, directory)
+                    try:
+                        all_files[rel_path] = os.path.getmtime(file_path)
+                    except:
+                        pass
+            return all_files
+
+        # Track files before execution
+        initial_files_root = get_all_files(".")
+        initial_files_output = get_all_files(OUTPUT_FOLDER) if os.path.exists(OUTPUT_FOLDER) else {}
+
         # Read original script
         with open(script_path, "r", encoding="utf-8") as file:
             script_content = file.read()
 
-        # Replace dynamic placeholder
+        # Replace dynamic placeholders
         updated_script = script_content.replace(
             r"SOURCE_FILE_PATH",
             source_path.replace("\\", "\\\\")
         )
+        
+        # Pass output directory and filename to script
+        updated_script = updated_script.replace(
+            r"OUTPUT_DIR_PATH",
+            final_output_dir.replace("\\", "\\\\")
+        )
+        
+        # Extract filename from output_path if provided
+        output_filename = ""
+        if output_path and (os.path.sep in output_path or '/' in output_path):
+            # It's a path with filename
+            output_filename = os.path.basename(output_path)
+        elif output_path and not (os.path.sep in output_path or '/' in output_path):
+            # It's just a filename
+            output_filename = output_path
+        
+        if output_filename:
+            updated_script = updated_script.replace(
+                r"OUTPUT_FILENAME",
+                output_filename
+            )
 
         # Capture stdout
         captured_output = io.StringIO()
@@ -122,6 +201,51 @@ def run_validation():
 
         output_text = captured_output.getvalue()
 
+        # Find newly created files
+        final_files_root = get_all_files(".")
+        final_files_output = get_all_files(OUTPUT_FOLDER) if os.path.exists(OUTPUT_FOLDER) else {}
+        
+        # Find new files in current directory
+        new_files_root = {}
+        for file_path, mtime in final_files_root.items():
+            if file_path not in initial_files_root:
+                new_files_root[file_path] = mtime
+        
+        # Find new files in output directory
+        new_files_output = {}
+        for file_path, mtime in final_files_output.items():
+            if file_path not in initial_files_output:
+                new_files_output[file_path] = mtime
+        
+        output_files_list = []
+        
+        # Copy files from root to output directory
+        for new_file in new_files_root:
+            src_path = os.path.abspath(new_file)
+            if os.path.isfile(src_path):
+                filename = os.path.basename(new_file)
+                dst_path = os.path.join(final_output_dir, filename)
+                try:
+                    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+                    shutil.copy2(src_path, dst_path)
+                    output_files_list.append({
+                        'filename': filename,
+                        'path': dst_path,
+                        'source': 'root'
+                    })
+                except Exception as e:
+                    print(f"Failed to copy {src_path}: {e}", file=sys.stderr)
+        
+        # Track files already in output directory
+        for new_file in new_files_output:
+            file_path = os.path.join(OUTPUT_FOLDER, new_file)
+            if os.path.isfile(file_path):
+                output_files_list.append({
+                    'filename': os.path.basename(new_file),
+                    'path': file_path,
+                    'source': 'output'
+                })
+
         # Save to database
         validation_run = ValidationRun(
             script=script_name,
@@ -131,6 +255,17 @@ def run_validation():
             error_message=None
         )
         db.session.add(validation_run)
+        db.session.flush()  # Flush to get the ID
+
+        # Save output files to database
+        for file_info in output_files_list:
+            output_file = OutputFile(
+                validation_run_id=validation_run.id,
+                filename=file_info['filename'],
+                file_path=file_info['path']
+            )
+            db.session.add(output_file)
+
         db.session.commit()
 
         return jsonify({
@@ -138,7 +273,9 @@ def run_validation():
             "message": "Validation script executed successfully",
             "source_path": source_path,
             "output": output_text,
-            "run_id": validation_run.id
+            "output_files": output_files_list,
+            "run_id": validation_run.id,
+            "output_dir": final_output_dir
         })
 
     except Exception as e:
@@ -155,10 +292,13 @@ def run_validation():
         db.session.add(validation_run)
         db.session.commit()
         
+        import traceback
         return jsonify({
             "success": False,
             "error": str(e),
+            "details": traceback.format_exc(),
             "output": "",
+            "output_files": [],
             "run_id": validation_run.id
         })
 

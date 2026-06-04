@@ -31,6 +31,16 @@
             max-height: 500px;
             overflow-y: auto;
         }
+        table tbody tr {
+            transition: background-color 0.2s;
+        }
+        table tbody tr:hover {
+            background-color: #e9ecef !important;
+        }
+        .badge {
+            font-size: 12px;
+            padding: 6px 10px;
+        }
     </style>
 </head>
 <body>
@@ -52,6 +62,7 @@
                         <th>Script</th>
                         <th>Input File</th>
                         <th>Status</th>
+                        <th>Files</th>
                         <th>Output</th>
                         <th>Created At</th>
                     </tr>
@@ -83,12 +94,20 @@
                         <p><strong>Created:</strong> <span id="detailCreated"></span></p>
                     </div>
                 </div>
-                <div class="card">
+                <div class="card mb-3">
                     <div class="card-header">
                         <strong>Output</strong>
                     </div>
                     <div class="card-body">
-                        <pre id="detailOutput" style="background-color: #f8f9fa; padding: 10px; border-radius: 5px;"></pre>
+                        <pre id="detailOutput" style="background-color: #f8f9fa; padding: 10px; border-radius: 5px; max-height: 300px; overflow-y: auto;"></pre>
+                    </div>
+                </div>
+                <div class="card" id="filesCard" style="display:none;">
+                    <div class="card-header">
+                        <strong id="filesHeader">📄 Generated Files</strong>
+                    </div>
+                    <div class="card-body">
+                        <div id="detailFiles"></div>
                     </div>
                 </div>
             </div>
@@ -116,11 +135,20 @@
                     let output = run.validation_output || run.error_message || "No output";
                     let shortOutput = output.substring(0, 100) + (output.length > 100 ? "..." : "");
                     
-                    rows += `<tr onclick="showDetail(${run.id})">
+                    // File indicator
+                    let filesHtml = "";
+                    if (run.files_count > 0) {
+                        filesHtml = `<span class="badge badge-success">📄 ${run.files_count}</span>`;
+                    } else {
+                        filesHtml = `<span class="badge badge-secondary">—</span>`;
+                    }
+                    
+                    rows += `<tr onclick="showDetail(${run.id})" style="cursor: pointer;">
                         <td>${run.id}</td>
                         <td>${run.script}</td>
                         <td title="${run.output}">${run.output.split('\\').pop()}</td>
                         <td><span class="status-badge ${statusClass}">${statusText}</span></td>
+                        <td>${filesHtml}</td>
                         <td class="output-cell" title="${output}">${shortOutput}</td>
                         <td>${run.created_at}</td>
                     </tr>`;
@@ -160,6 +188,20 @@
                 
                 let outputText = run.validation_output || run.error_message || "No output";
                 $("#detailOutput").text(outputText);
+                
+                // Show output files if any
+                if (run.output_files && run.output_files.length > 0) {
+                    let filesHtml = "<ul class='list-group'>";
+                    run.output_files.forEach(file => {
+                        filesHtml += "<li class='list-group-item'><span class='badge badge-success float-right'>" + file.filename + "</span><strong>File</strong><br/><small class='text-muted'>" + file.path + "</small></li>";
+                    });
+                    filesHtml += "</ul>";
+                    $("#detailFiles").html(filesHtml);
+                    $("#filesHeader").html("📄 Generated Files (" + run.files_count + ")");
+                    $("#filesCard").show();
+                } else {
+                    $("#filesCard").hide();
+                }
                 
                 $("#detailModal").modal('show');
             }

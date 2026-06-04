@@ -57,14 +57,14 @@
 
             </div>
 
-            <!-- <div class="form-group">
-                <label>Target output file</label>
+            <div class="form-group">
+                <label>Output File Name/Path (Optional)</label>
                 <input type="text" class="form-control" id="output_path"
-                       placeholder="geo_coords.csv" />
+                       placeholder="e.g., output.csv or results/output.csv" />
                 <small class="form-text text-muted">
-                    Enter a relative filename or path. Relative paths are saved under the outputs folder.
+                    If the script generates output files, specify where to save them. Leave blank to save in outputs folder with default names.
                 </small>
-            </div> -->
+            </div>
 
             <button class="btn btn-primary" id="runBtn">
                 Run Validation
@@ -104,14 +104,34 @@ $("#runBtn").click(function() {
             let resultHtml = "";
             
             if (response.success) {
-                resultHtml += "<div class='alert alert-success'><strong>✓ Success</strong> (Run ID: " + response.run_id + ")</div>";
-                resultHtml += "<div class='alert alert-info'><strong>Source Path:</strong> " + response.source_path + "</div>";
+                let filesBadge = "";
+                if (response.output_files && response.output_files.length > 0) {
+                    filesBadge = " <span class='badge badge-success'>📄 " + response.output_files.length + " file(s) generated</span>";
+                }
+                resultHtml += "<div class='alert alert-success'><strong>✓ Success</strong> (Run ID: " + response.run_id + ")" + filesBadge + "</div>";
+                resultHtml += "<div class='alert alert-info'>";
+                resultHtml += "<strong>Source Path:</strong> " + response.source_path + "<br/>";
+                resultHtml += "<strong>Output Directory:</strong> " + response.output_dir + "</div>";
             } else {
                 resultHtml += "<div class='alert alert-danger'><strong>✗ Error:</strong> " + response.error + " (Run ID: " + response.run_id + ")</div>";
+                if (response.details) {
+                    resultHtml += "<div class='alert alert-warning'><pre style='max-height: 200px; overflow-y: auto;'>" + response.details + "</pre></div>";
+                }
             }
             
             if (response.output) {
                 resultHtml += "<div class='card'><div class='card-header'>Script Output</div><div class='card-body'><pre style='max-height: 500px; overflow-y: auto;'>" + response.output + "</pre></div></div>";
+            }
+            
+            if (response.output_files && response.output_files.length > 0) {
+                resultHtml += "<div class='card mt-3'><div class='card-header'><strong>📄 Generated Files (" + response.output_files.length + ")</strong></div><div class='card-body'>";
+                resultHtml += "<ul class='list-group'>";
+                response.output_files.forEach(file => {
+                    resultHtml += "<li class='list-group-item'><strong>✓ " + file.filename + "</strong><br/><small class='text-muted'>" + file.path + "</small></li>";
+                });
+                resultHtml += "</ul></div></div>";
+            } else if (response.success) {
+                resultHtml += "<div class='alert alert-info mt-3'>ℹ️ No output files were generated.</div>";
             }
             
             resultHtml += "<div class='mt-3'><small class='text-muted'>This result has been saved to database. <a href='/history'>View all validation runs</a></small></div>";
