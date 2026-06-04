@@ -276,19 +276,45 @@
   }
 }</code></pre></div>
 
-        <h5>Example Response (Error)</h5>
+        <h5>Validation Errors</h5>
+        <p>The request is validated before the script runs. If a mandatory field is missing or a referenced file does not exist, the request is rejected immediately with a clear message and the appropriate HTTP status code. These responses do <strong>not</strong> include a <code>run_id</code> (nothing was executed or saved).</p>
+
+        <h6>Missing mandatory field (HTTP 400)</h6>
+        <div class="code-block"><pre><code class="language-json">{
+  "status": "error",
+  "message": "Missing required field(s): script_path, source_file_path",
+  "error": "These mandatory fields are required: script_path, source_file_path"
+}</code></pre></div>
+
+        <h6>Validation script not found (HTTP 404)</h6>
+        <div class="code-block"><pre><code class="language-json">{
+  "status": "error",
+  "message": "Validation script not found",
+  "error": "Script 'invalid_script.py' does not exist in 'validations'"
+}</code></pre></div>
+
+        <h6>Source path not found (HTTP 404)</h6>
+        <div class="code-block"><pre><code class="language-json">{
+  "status": "error",
+  "message": "Source path not found",
+  "error": "Source file or folder does not exist: /path/to/missing.json"
+}</code></pre></div>
+
+        <h5>Example Response (Script Runtime Error)</h5>
+        <p>If validation passes but the script itself raises an exception during execution, the failure is recorded (with a <code>run_id</code>) and returned with HTTP 400.</p>
         <div class="code-block"><pre><code class="language-json">{
   "status": "error",
   "run_id": 43,
   "message": "Validation failed",
-  "error": "Script not found: invalid_script.py",
-  "details": "Traceback (most recent call last):\n  File \"...\", line xxx, in api_validate\n    FileNotFoundError: Script not found"
+  "error": "name 'pd' is not defined",
+  "details": "Traceback (most recent call last):\n  File \"...\", line xxx, in api_validate\n    ..."
 }</code></pre></div>
 
         <h5>HTTP Status Codes</h5>
         <ul>
-            <li><strong>200</strong> - Validation executed (check <code>status</code> field for success/error)</li>
-            <li><strong>400</strong> - Validation error</li>
+            <li><strong>200</strong> - Validation executed successfully</li>
+            <li><strong>400</strong> - Missing mandatory field, or the script raised an error during execution</li>
+            <li><strong>404</strong> - Validation script or source path does not exist</li>
         </ul>
     </div>
 

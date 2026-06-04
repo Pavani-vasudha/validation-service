@@ -151,14 +151,43 @@ def api_validate():
     if request.is_json:
         script_name = request.json.get("script_path")
         source_path = request.json.get("source_file_path")
-        output_path = request.json.get("output_path", "").strip()
+        output_path = (request.json.get("output_path") or "").strip()
     else:
         script_name = request.form.get("script_path")
         source_path = request.form.get("source_file_path")
-        output_path = request.form.get("output_path", "").strip()
+        output_path = (request.form.get("output_path") or "").strip()
+
+    # Validate mandatory fields and return clear messages
+    missing_fields = []
+    if not script_name or not str(script_name).strip():
+        missing_fields.append("script_path")
+    if not source_path or not str(source_path).strip():
+        missing_fields.append("source_file_path")
+
+    if missing_fields:
+        return jsonify({
+            "status": "error",
+            "message": "Missing required field(s): " + ", ".join(missing_fields),
+            "error": "These mandatory fields are required: " + ", ".join(missing_fields)
+        }), 400
 
     script_path = os.path.abspath(os.path.join(VALIDATION_FOLDER, script_name))
     source_path = os.path.abspath(source_path)
+
+    # Ensure the referenced script and source actually exist before running
+    if not os.path.isfile(script_path):
+        return jsonify({
+            "status": "error",
+            "message": "Validation script not found",
+            "error": f"Script '{script_name}' does not exist in '{VALIDATION_FOLDER}'"
+        }), 404
+
+    if not os.path.exists(source_path):
+        return jsonify({
+            "status": "error",
+            "message": "Source path not found",
+            "error": f"Source file or folder does not exist: {source_path}"
+        }), 404
 
     # Create output directory if specified and doesn't exist
     final_output_dir = OUTPUT_FOLDER

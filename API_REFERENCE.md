@@ -63,7 +63,36 @@ curl http://localhost:5000/api/validations/42
 }
 ```
 
-**Response (Error):**
+**Validation Errors** (request rejected before the script runs — no `run_id`):
+
+Missing mandatory field — **HTTP 400**:
+```json
+{
+  "status": "error",
+  "message": "Missing required field(s): script_path, source_file_path",
+  "error": "These mandatory fields are required: script_path, source_file_path"
+}
+```
+
+Validation script not found — **HTTP 404**:
+```json
+{
+  "status": "error",
+  "message": "Validation script not found",
+  "error": "Script 'invalid_script.py' does not exist in 'validations'"
+}
+```
+
+Source path not found — **HTTP 404**:
+```json
+{
+  "status": "error",
+  "message": "Source path not found",
+  "error": "Source file or folder does not exist: /path/to/missing.json"
+}
+```
+
+**Response (Script Runtime Error)** — validation passed but the script raised an exception (recorded with a `run_id`), **HTTP 400**:
 ```json
 {
   "status": "error",
@@ -212,8 +241,8 @@ fetch('/api/validations/42')
 ## Status Codes
 
 - **200** - Success (check `status` field in response)
-- **400** - Bad request or validation error
-- **404** - Not found (for `/api/validations/:id` when ID doesn't exist)
+- **400** - Missing mandatory field, or the script raised an error during execution
+- **404** - Validation script/source path not found, or `/api/validations/:id` ID doesn't exist
 
 ---
 

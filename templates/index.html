@@ -17,7 +17,7 @@
 
         <div class="card-header">
             <div class="d-flex justify-content-between align-items-center">
-                <h4 style="margin: 0;">JSON Validation Service</h4>
+                <h4 style="margin: 0;">Validation Service</h4>
                 <div>
                     <a href="/api-docs" class="btn btn-info btn-sm" target="_blank">📖 API Docs</a>
                     <a href="/history" class="btn btn-info btn-sm">View History</a>
@@ -95,6 +95,22 @@ $("#runBtn").click(function() {
         output_path: $("#output_path").val()
     };
 
+    // Client-side validation for mandatory fields
+    let missing = [];
+    if (!formData.script_path) {
+        missing.push("Validation Script");
+    }
+    if (!formData.source_file_path) {
+        missing.push("Input");
+    }
+    if (missing.length > 0) {
+        $("#result").html(
+            "<div class='alert alert-warning'><strong>⚠ Please fill required field(s):</strong> " +
+            missing.join(", ") + "</div>"
+        );
+        return;
+    }
+
     $("#result").html("Running validation...");
 
     $.ajax({
@@ -169,9 +185,25 @@ $("#runBtn").click(function() {
 
         error: function(err) {
 
-            $("#result").html(
-                "<div class='alert alert-danger'><strong>✗ Error:</strong> Failed to execute script</div>"
-            );
+            // Surface the actual server message (e.g. missing mandatory fields,
+            // script/source not found) instead of a generic failure.
+            let resp = err.responseJSON;
+            let message = "Failed to execute script";
+            if (resp && (resp.error || resp.message)) {
+                message = resp.error || resp.message;
+            } else if (err.responseText) {
+                message = err.responseText;
+            }
+
+            let resultHtml =
+                "<div class='alert alert-danger'><strong>✗ Error:</strong> " + message + "</div>";
+
+            if (resp && resp.details) {
+                resultHtml += "<div class='alert alert-warning'><pre style='max-height: 200px; overflow-y: auto;'>" +
+                    resp.details + "</pre></div>";
+            }
+
+            $("#result").html(resultHtml);
         }
     });
 
