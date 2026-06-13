@@ -9,6 +9,15 @@ from datetime import datetime
 from flask_sqlalchemy import SQLAlchemy
 import shutil
 import glob
+import tempfile
+
+from s3_utils import (
+    is_s3_path,
+    parse_s3_path,
+    s3_exists,
+    download_s3,
+    upload_dir_to_s3,
+)
 
 app = Flask(__name__)
 
@@ -124,9 +133,10 @@ def api_validate():
     API endpoint to run validation script
     
     Request body (JSON or form-data):
-    - script_path (required): Name of the validation script
-    - source_file_path (required): Path to input file
-    - output_path (optional): Directory/filename where output files should be saved
+    - script_path (required): Name of a local validation script in VALIDATION_FOLDER,
+      or an s3://bucket/key URI pointing at a single script file
+    - source_file_path (required): Local path or s3:// URI to the input file/folder
+    - output_path (optional): Local dir/filename or s3:// prefix for output files
     
     Returns:
     {
@@ -171,27 +181,103 @@ def api_validate():
             "error": "These mandatory fields are required: " + ", ".join(missing_fields)
         }), 400
 
-    script_path = os.path.abspath(os.path.join(VALIDATION_FOLDER, script_name))
-    source_path = os.path.abspath(source_path)
+    # Temp dirs and S3 bookkeeping are tracked so we can clean up / upload later.
+    temp_dirs = []
+    script_is_s3 = is_s3_path(script_name)
+    source_is_s3 = is_s3_path(source_path)
+    output_is_s3 = is_s3_path(output_path)
+    # What we show to the user / store in the DB (the s3:// URI, not the temp path)
+    display_source = source_path
+    # What we store in the DB for the script (the s3:// URI or the plain name)
+    display_script = script_name
 
-    # Ensure the referenced script and source actually exist before running
-    if not os.path.isfile(script_path):
-        return jsonify({
-            "status": "error",
-            "message": "Validation script not found",
-            "error": f"Script '{script_name}' does not exist in '{VALIDATION_FOLDER}'"
-        }), 404
+    # ---- Resolve the SCRIPT ----
+    if script_is_s3:
+        display_script = script_name.strip()
+        try:
+            if not s3_exists(display_script):
+                return jsonify({
+                    "status": "error",
+                    "message": "Validation script not found",
+                    "error": f"No object found at: {display_script}"
+                }), 404
+            script_temp = tempfile.mkdtemp(prefix="vs_s3_script_")
+            temp_dirs.append(script_temp)
+            # download_s3 returns the local file path for a single object
+            script_path = download_s3(display_script, script_temp)
+            if not os.path.isfile(script_path):
+                raise FileNotFoundError(
+                    f"Expected a single script file at {display_script}"
+                )
+        except Exception as e:
+            for d in temp_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+            return jsonify({
+                "status": "error",
+                "message": "Failed to read validation script from S3",
+                "error": str(e)
+            }), 400
+    else:
+        script_path = os.path.abspath(os.path.join(VALIDATION_FOLDER, script_name))
+        if not os.path.isfile(script_path):
+            return jsonify({
+                "status": "error",
+                "message": "Validation script not found",
+                "error": f"Script '{script_name}' does not exist in '{VALIDATION_FOLDER}'"
+            }), 404
 
-    if not os.path.exists(source_path):
-        return jsonify({
-            "status": "error",
-            "message": "Source path not found",
-            "error": f"Source file or folder does not exist: {source_path}"
-        }), 404
+    # ---- Resolve the SOURCE ----
+    if source_is_s3:
+        display_source = source_path.strip()
+        try:
+            if not s3_exists(display_source):
+                return jsonify({
+                    "status": "error",
+                    "message": "Source path not found",
+                    "error": f"No object or folder found at: {display_source}"
+                }), 404
+            src_temp = tempfile.mkdtemp(prefix="vs_s3_src_")
+            temp_dirs.append(src_temp)
+            # source_path becomes the LOCAL path substituted into the script
+            source_path = download_s3(display_source, src_temp)
+        except Exception as e:
+            for d in temp_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+            return jsonify({
+                "status": "error",
+                "message": "Failed to read source from S3",
+                "error": str(e)
+            }), 400
+    else:
+        source_path = os.path.abspath(source_path)
+        if not os.path.exists(source_path):
+            return jsonify({
+                "status": "error",
+                "message": "Source path not found",
+                "error": f"Source file or folder does not exist: {source_path}"
+            }), 404
 
-    # Create output directory if specified and doesn't exist
-    final_output_dir = OUTPUT_FOLDER
-    if output_path:
+    # ---- Resolve the OUTPUT location ----
+    final_output_dir = OUTPUT_FOLDER  # local dir scripts actually write into
+    display_output_dir = final_output_dir
+    s3_output_dest = None             # s3:// prefix to upload results to
+    output_filename = ""
+
+    if output_is_s3:
+        bucket, key = parse_s3_path(output_path)
+        # If the key looks like a file (has an extension and no trailing slash),
+        # treat its basename as the output filename and upload into its parent.
+        if key and not key.endswith("/") and "." in os.path.basename(key):
+            output_filename = os.path.basename(key)
+            parent = key.rsplit("/", 1)[0] if "/" in key else ""
+            s3_output_dest = f"s3://{bucket}/{parent}".rstrip("/")
+        else:
+            s3_output_dest = output_path.strip().rstrip("/")
+        display_output_dir = s3_output_dest
+        # Scripts write locally into a temp dir; we upload it to S3 afterwards.
+        final_output_dir = tempfile.mkdtemp(prefix="vs_s3_out_")
+        temp_dirs.append(final_output_dir)
+    elif output_path:
         if not os.path.isabs(output_path):
             if os.path.sep in output_path or '/' in output_path:
                 final_output_dir = os.path.join(OUTPUT_FOLDER, output_path)
@@ -201,6 +287,7 @@ def api_validate():
         else:
             final_output_dir = output_path
             os.makedirs(final_output_dir, exist_ok=True)
+        display_output_dir = final_output_dir
 
     try:
         # Get all files before execution (recursively)
@@ -234,12 +321,14 @@ def api_validate():
             final_output_dir.replace("\\", "\\\\")
         )
         
-        output_filename = ""
-        if output_path and (os.path.sep in output_path or '/' in output_path):
-            output_filename = os.path.basename(output_path)
-        elif output_path and not (os.path.sep in output_path or '/' in output_path):
-            output_filename = output_path
-        
+        # For local outputs, derive the filename from output_path.
+        # (For S3 outputs, output_filename was already set above.)
+        if not output_is_s3:
+            if output_path and (os.path.sep in output_path or '/' in output_path):
+                output_filename = os.path.basename(output_path)
+            elif output_path and not (os.path.sep in output_path or '/' in output_path):
+                output_filename = output_path
+
         if output_filename:
             updated_script = updated_script.replace(
                 r"OUTPUT_FILENAME",
@@ -294,19 +383,32 @@ def api_validate():
                 except Exception as e:
                     pass
         
-        for new_file in new_files_output:
-            file_path = os.path.join(OUTPUT_FOLDER, new_file)
-            if os.path.isfile(file_path):
-                output_files_list.append({
-                    'filename': os.path.basename(new_file),
-                    'path': file_path,
-                    'source': 'output'
-                })
+        if not output_is_s3:
+            for new_file in new_files_output:
+                file_path = os.path.join(OUTPUT_FOLDER, new_file)
+                if os.path.isfile(file_path):
+                    output_files_list.append({
+                        'filename': os.path.basename(new_file),
+                        'path': file_path,
+                        'source': 'output'
+                    })
 
-        # Save to database
+        # For S3 outputs, everything the script produced now lives in the temp
+        # final_output_dir (root-created files were copied in above; files written
+        # directly to OUTPUT_DIR_PATH landed there too). Upload it all to S3 and
+        # replace the local paths with the resulting s3:// URIs.
+        if output_is_s3:
+            uploaded = upload_dir_to_s3(final_output_dir, s3_output_dest)
+            output_files_list = [{
+                'filename': u['filename'],
+                'path': u['s3_uri'],
+                'source': 's3'
+            } for u in uploaded]
+
+        # Save to database (store the display paths — s3:// URIs, not temp dirs)
         validation_run = ValidationRun(
-            script=script_name,
-            output=source_path,
+            script=display_script,
+            output=display_source,
             validation_output=output_text,
             success=True,
             error_message=None
@@ -324,13 +426,16 @@ def api_validate():
 
         db.session.commit()
 
+        for d in temp_dirs:
+            shutil.rmtree(d, ignore_errors=True)
+
         return jsonify({
             "status": "success",
             "run_id": validation_run.id,
             "message": "Validation executed successfully",
             "data": {
-                "source_path": source_path,
-                "output_dir": final_output_dir,
+                "source_path": display_source,
+                "output_dir": display_output_dir,
                 "validation_output": output_text,
                 "output_files": output_files_list,
                 "files_count": len(output_files_list)
@@ -339,17 +444,20 @@ def api_validate():
 
     except Exception as e:
         sys.stdout = old_stdout
-        
+
+        for d in temp_dirs:
+            shutil.rmtree(d, ignore_errors=True)
+
         validation_run = ValidationRun(
-            script=script_name,
-            output=source_path,
+            script=display_script,
+            output=display_source,
             validation_output="",
             success=False,
             error_message=str(e)
         )
         db.session.add(validation_run)
         db.session.commit()
-        
+
         import traceback
         return jsonify({
             "status": "error",
