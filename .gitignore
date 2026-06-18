@@ -1,0 +1,20 @@
+# Credentials / secrets — never commit these
+aws_keys
+set_aws_env.ps1
+.env
+*.pem
+.aws/
+credentials
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Local DB / instance data
+*.sqlite
+*.sqlite3
+instance/

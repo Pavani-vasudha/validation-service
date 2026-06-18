@@ -19,6 +19,33 @@ from s3_utils import (
     upload_dir_to_s3,
 )
 
+
+def load_dotenv(path=".env"):
+    """
+    Minimal .env loader so AWS credentials don't depend on per-terminal env vars.
+
+    Reads KEY=VALUE lines from `path` (next to app.py) and puts them into
+    os.environ. Existing environment variables are NOT overwritten, so a value
+    you set explicitly in the shell still wins. boto3 then finds the AWS_*
+    credentials automatically. No external dependency required.
+    """
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+    if not os.path.isfile(env_path):
+        return
+    with open(env_path, "r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+
+
+load_dotenv()
+
 app = Flask(__name__)
 
 # Database configuration

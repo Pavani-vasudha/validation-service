@@ -72,7 +72,12 @@ aws configure
 Enter the access key, secret key, and the **region from Step 2**. This writes
 `~/.aws/credentials` and `~/.aws/config`, which boto3 reads automatically.
 
-**Option B — Environment variables** (set before launching the app):
+**Option B — Environment variables.** boto3 reads `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION` from the environment. There are
+three ways to set them on Windows:
+
+*B1 — Temporary (current PowerShell window only).* These vanish when you close the
+window, so set them in the **same** terminal where you run the app:
 
 ```powershell
 $env:AWS_ACCESS_KEY_ID     = "AKIA...your-key..."
@@ -80,6 +85,35 @@ $env:AWS_SECRET_ACCESS_KEY = "...your-secret..."
 $env:AWS_DEFAULT_REGION    = "ap-south-1"
 python app.py
 ```
+
+Verify before running: `echo $env:AWS_ACCESS_KEY_ID`
+
+*B2 — Persistent for your Windows user (survives restarts).* `setx` writes them
+into your user profile permanently:
+
+```powershell
+setx AWS_ACCESS_KEY_ID "AKIA...your-key..."
+setx AWS_SECRET_ACCESS_KEY "...your-secret..."
+setx AWS_DEFAULT_REGION "ap-south-1"
+```
+
+> `setx` only affects **new** terminals. Close the current PowerShell window, open
+> a new one, verify with `echo $env:AWS_ACCESS_KEY_ID`, then `python app.py` picks
+> them up automatically every time.
+> Remove later: `Remove-ItemProperty -Path HKCU:\Environment -Name AWS_ACCESS_KEY_ID` (then restart the terminal).
+
+*B3 — Windows GUI (same effect as B2).*
+1. Press **Win**, type **"environment variables"** → **Edit environment variables for your account**.
+2. **User variables** → **New…** → Name `AWS_ACCESS_KEY_ID`, Value = your key → **OK**. Repeat for the other two.
+3. **OK** to close, then open a **new** terminal.
+
+**Which to use:** `aws configure` (Option A) or `setx` (B2) for daily use — both
+persist. Use `$env:` (B1) for a quick one-off test. Pick **one** of A or B, not both.
+
+> 🔒 **Keep keys out of git.** Don't store keys in a file inside the repo. This
+> project's `.gitignore` already excludes `aws_keys`, `.env`, `*.pem`, `.aws/`, and
+> `credentials`. Once the keys are set via `setx`/`aws configure`, you can delete any
+> plaintext key file — the working copy then lives only in your protected user profile.
 
 ## Step 5 — Upload your files to S3
 
